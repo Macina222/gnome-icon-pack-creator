@@ -19,7 +19,7 @@ def validate_svg(filepath: str | Path) -> Path:
 
     if not path.exists() or not path.is_file():
         logger.warning(f"validate_svg: file_not_found: {filepath}")
-        raise FileNotFoundError(f"Plik nie istnieje")
+        raise FileNotFoundError(f"Plik nie istnieje: {path}")
 
     if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
         logger.warning(f"validate_svg: unsupported_extension: {path.suffix}")
@@ -72,27 +72,3 @@ def add_icon_to_theme(
 
     shutil.copy2(svg, dest_path)
     return dest_path
-
-def remove_icon_from_theme(
-    project_dir: str | Path,
-    context: str,
-    icon_name: str,
-) -> bool:
-
-    if context not in CONTEXTS:
-        logger.warning(f"remove_icon_from_theme: invalid_context: {context}")
-        raise InvalidContextError(
-            f"Nieznany kontekst: {context}"
-        )
-
-    clean_name = icon_name.strip()
-    if clean_name.lower().endswith(".svg"):
-        clean_name = clean_name[:-4]
-
-    target = Path(project_dir) / "scalable" / context / f"{clean_name}.svg"
-
-    if target.exists() and target.is_file():
-        target.unlink()
-        return True
-
-    return False

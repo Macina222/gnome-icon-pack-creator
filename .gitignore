@@ -60,3 +60,9 @@ dmypy.json
 .venv
 env.bak
 venv.bak
+
+# Claude Code files
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json

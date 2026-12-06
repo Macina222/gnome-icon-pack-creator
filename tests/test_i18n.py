@@ -24,8 +24,8 @@ class TestI18n(unittest.TestCase):
         self.assertEqual(pl_keys, en_keys, f"Różnica w kluczach: {pl_keys ^ en_keys}")
 
     def test_all_ui_keys_exist_in_translations(self):
-        main_window_path = Path(__file__).resolve().parent.parent / "src" / "ui" / "main_window.py"
-        code = main_window_path.read_text(encoding="utf-8")
+        ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
+        code = "\n".join(p.read_text(encoding="utf-8") for p in ui_dir.glob("*.py"))
         used_keys = set(re.findall(r"""\bt\(\s*["\x27]([a-zA-Z0-9_.]+)["\x27]""", code))
         self.assertGreater(len(used_keys), 0)
 

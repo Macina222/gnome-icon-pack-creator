@@ -9,7 +9,6 @@ from src.core.project import (
     ProjectNotFoundError,
     ThemeProject,
     create_new_theme_project,
-    delete_theme_project,
     load_theme_project,
     save_theme_project,
 )
@@ -82,21 +81,6 @@ class TestProject(unittest.TestCase):
         with self.assertRaises(InvalidThemeError):
             load_theme_project(dummy_dir)
 
-    def test_delete_theme_project_success(self):
-        theme_path = create_new_theme_project("To Delete", self.base_dir)
-        self.assertTrue(theme_path.exists())
-
-        deleted = delete_theme_project("To Delete", self.base_dir)
-        self.assertEqual(deleted, theme_path)
-        self.assertFalse(theme_path.exists())
-
-    def test_delete_theme_project_safety_validation(self):
-        with self.assertRaises(ValueError):
-            delete_theme_project("", self.base_dir)
-
-        with self.assertRaises(ValueError):
-            delete_theme_project("../../system", self.base_dir)
-
     def test_save_theme_project_and_clean_orphans(self):
         source_svg = self.base_dir / "source.svg"
         source_svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>', encoding="utf-8")
@@ -127,6 +111,71 @@ class TestProject(unittest.TestCase):
         self.assertEqual(count_after, 1)
         self.assertTrue((theme_path / "scalable" / "apps" / "firefox.svg").is_file())
         self.assertFalse((theme_path / "scalable" / "places" / "folder.svg").exists())
+
+    def _write_svg(self, path: Path, marker: str) -> Path:
+        path.write_text(f'<svg xmlns="http://www.w3.org/2000/svg"><!--{marker}--></svg>', encoding="utf-8")
+        return path
+
+    def test_save_theme_project_swapped_names_keep_both_icons(self):
+        theme_path = self.base_dir / "Swap"
+        project = ThemeProject(
+            path=theme_path, name="Swap", comment="", inherits=DEFAULT_INHERITS,
+            icons=[
+                LoadedIcon("apps", "a", self._write_svg(self.base_dir / "a.svg", "A")),
+                LoadedIcon("apps", "b", self._write_svg(self.base_dir / "b.svg", "B")),
+            ],
+        )
+        save_theme_project(project, update_cache=False)
+
+        # Zamiana nazw w wczytanym motywie: źródła leżą w katalogu motywu
+        reloaded = load_theme_project(theme_path)
+        reloaded.icons[0].icon_name, reloaded.icons[1].icon_name = "b", "a"
+        save_theme_project(reloaded, update_cache=False)
+
+        apps_dir = theme_path / "scalable" / "apps"
+        self.assertIn("<!--B-->", (apps_dir / "a.svg").read_text(encoding="utf-8"))
+        self.assertIn("<!--A-->", (apps_dir / "b.svg").read_text(encoding="utf-8"))
+
+    def test_save_with_missing_source_changes_nothing(self):
+        theme_path = self.base_dir / "Safe"
+        project = ThemeProject(
+            path=theme_path, name="Safe", comment="", inherits=DEFAULT_INHERITS,
+            icons=[LoadedIcon("apps", "a", self._write_svg(self.base_dir / "a.svg", "A"))],
+        )
+        save_theme_project(project, update_cache=False)
+        index_before = (theme_path / "index.theme").read_text(encoding="utf-8")
+
+        # Druga ikona wskazuje na usunięty plik: zapis ma się przerwać przed jakąkolwiek zmianą
+        reloaded = load_theme_project(theme_path)
+        reloaded.comment = "zmieniony"
+        reloaded.icons = [
+            LoadedIcon("places", "b", self._write_svg(self.base_dir / "b.svg", "B")),
+            LoadedIcon("apps", "c", self.base_dir / "missing.svg"),
+        ]
+        with self.assertRaisesRegex(FileNotFoundError, "missing.svg"):
+            save_theme_project(reloaded, update_cache=False)
+
+        self.assertEqual((theme_path / "index.theme").read_text(encoding="utf-8"), index_before)
+        self.assertTrue((theme_path / "scalable" / "apps" / "a.svg").is_file())
+        self.assertFalse((theme_path / "scalable" / "places" / "b.svg").exists())
+
+    def test_save_loaded_theme_writes_to_its_own_dir(self):
+        # Katalog "my-icons" z Name=My Icons nie może trafić do nowego katalogu "My-Icons"
+        theme_path = self.base_dir / "my-icons"
+        project = ThemeProject(
+            path=theme_path, name="my-icons", comment="", inherits=DEFAULT_INHERITS,
+            icons=[LoadedIcon("apps", "a", self._write_svg(self.base_dir / "a.svg", "A"))],
+        )
+        save_theme_project(project, update_cache=False)
+
+        reloaded = load_theme_project(theme_path)
+        reloaded.name = "My Icons"
+        saved_dir, _ = save_theme_project(reloaded, update_cache=False)
+
+        self.assertEqual(saved_dir, theme_path.resolve())
+        self.assertFalse((self.base_dir / "My-Icons").exists())
+        self.assertEqual(load_theme_project(theme_path).name, "My Icons")
+        self.assertTrue((theme_path / "scalable" / "apps" / "a.svg").is_file())
 
 
 if __name__ == "__main__":

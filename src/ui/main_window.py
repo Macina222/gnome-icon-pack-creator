@@ -27,13 +27,12 @@ from src.core.project import (
     load_theme_project,
     save_theme_project,
 )
-from src.core.icon_database import IconDatabase
 from src.i18n import get_language, set_language, t
-from src.core.scanner import scan_available_themes
+from src.core.scanner import build_suggestions, scan_available_themes
 from src.ui.icon_browser_dialog import IconBrowserDialog
 
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
@@ -278,11 +277,6 @@ class MainWindow(Gtk.ApplicationWindow):
         self.set_default_size(1200, 800)
         self.set_resizable(True)
 
-        self.icon_db: IconDatabase | None = None
-        self.suggestions_map: dict[str, list[str]] = {ctx: [] for ctx in CONTEXTS}
-        self._scanning_dialog: Gtk.Window | None = None
-        self._ui_ready: bool = False
-        self.icon_db: IconDatabase | None = None
         self.suggestions_map: dict[str, list[str]] = {ctx: [] for ctx in CONTEXTS}
         self._available_themes: list[str] = []
         self._current_project_dir: Path | None = None
@@ -352,25 +346,21 @@ class MainWindow(Gtk.ApplicationWindow):
         """Praca wykonywana w tle (POZA głównym wątkiem GTK)."""
         logger.debug("thread_database_scan_begin")
         try:
-            icon_db = IconDatabase(fallback_theme="Adwaita")
-            icon_db.build_database()
-            new_map = {ctx: icon_db.get_suggestions(ctx) for ctx in CONTEXTS}
+            new_map = build_suggestions()
             available_themes = scan_available_themes()
         except Exception as err:
             logger.exception(f"thread_database_scan_failed: {err}")
             GLib.idle_add(self._on_database_load_failed, str(err))
             return
 
-        GLib.idle_add(self._on_database_loaded, icon_db, new_map, available_themes)
+        GLib.idle_add(self._on_database_loaded, new_map, available_themes)
 
     def _on_database_loaded(
         self,
-        icon_db: IconDatabase,
         new_map: dict[str, list[str]],
         available_themes: list[str],
     ) -> bool:
         """Odbiera dane z wątku i aktualizuje interfejs (WYKONYWANE W GŁÓWNYM WĄTKU)."""
-        self.icon_db = icon_db
         self.suggestions_map = new_map
         self._available_themes = available_themes
         self._populate_inherits_dropdown(available_themes)
@@ -789,11 +779,8 @@ class MainWindow(Gtk.ApplicationWindow):
         duplicates: list[str] = []
         incomplete_files: list[str] = []
         inherits = self.theme_inherits_entry.get_text().strip() or DEFAULT_INHERITS
-        base_dir = (
-            self._current_project_dir.parent
-            if self._current_project_dir is not None
-            else DEFAULT_ICONS_DIR
-        )
+        # Wczytany lub już zbudowany motyw zapisujemy zawsze do jego katalogu, nowy — do katalogu z nazwy
+        path = self._current_project_dir or DEFAULT_ICONS_DIR / slug
 
         row = self.icons_listbox.get_first_child()
         while row is not None:
@@ -811,7 +798,7 @@ class MainWindow(Gtk.ApplicationWindow):
             row = row.get_next_sibling()
 
         project = ThemeProject(
-            path=base_dir / slug,
+            path=path,
             name=name,
             comment=comment,
             inherits=inherits,
@@ -851,6 +838,14 @@ class MainWindow(Gtk.ApplicationWindow):
             self._show_alert(
                 t("alert.duplicates.title"),
                 t("alert.duplicates.detail", duplicates="\n• ".join(unique_duplicates)),
+            )
+            return
+
+        # Nowy motyw nie może nadpisać istniejącego katalogu (zapis usuwa z niego obce pliki SVG)
+        if self._current_project_dir is None and project.path.exists():
+            self._show_alert(
+                t("alert.theme_exists.title"),
+                t("alert.theme_exists.detail", path=project.path),
             )
             return
 

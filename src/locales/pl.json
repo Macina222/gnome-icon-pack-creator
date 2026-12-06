@@ -12,6 +12,8 @@
   "alert.incomplete.title": "Niekompletne mapowanie ikon",
   "alert.no_name.detail": "Wpisz nazwę motywu w lewym panelu przed rozpoczęciem kompilacji.",
   "alert.no_name.title": "Brak nazwy motywu",
+  "alert.theme_exists.detail": "Katalog motywu już istnieje:\n{path}\n\nWczytaj ten motyw przyciskiem „Wczytaj motyw”, aby go edytować, albo wybierz inną nazwę.",
+  "alert.theme_exists.title": "Motyw o tej nazwie już istnieje",
   "browser.btn.cancel": "Anuluj",
   "browser.btn.select": "Wybierz",
   "browser.context.all": "Wszystkie konteksty",

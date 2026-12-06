@@ -12,6 +12,8 @@
   "alert.incomplete.title": "Incomplete icon mapping",
   "alert.no_name.detail": "Enter a theme name in the left panel before building.",
   "alert.no_name.title": "Missing theme name",
+  "alert.theme_exists.detail": "The theme folder already exists:\n{path}\n\nUse 'Load theme' to edit it, or choose a different name.",
+  "alert.theme_exists.title": "A theme with this name already exists",
   "browser.btn.cancel": "Cancel",
   "browser.btn.select": "Select",
   "browser.context.all": "All contexts",

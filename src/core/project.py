@@ -2,6 +2,7 @@ import configparser
 import logging
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from dataclasses import dataclass, field
 from src.config import (
@@ -10,7 +11,7 @@ from src.config import (
     DEFAULT_ICONS_DIR,
     DEFAULT_INHERITS,
 )
-from src.core.svg_handler import add_icon_to_theme
+from src.core.svg_handler import InvalidContextError, add_icon_to_theme, validate_svg
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +60,13 @@ def create_new_theme_project(
     output_dir: str | Path = DEFAULT_ICONS_DIR,
     comment: str = DEFAULT_COMMENT,
     inherits: str = DEFAULT_INHERITS,
-    comments: str | None = None,
 ) -> Path:
-    if comments is not None:
-        comment = comments
-
     _, theme_dir = _resolve_theme_dir(name, output_dir)
+    _write_theme_files(theme_dir, name, comment, inherits)
+    return theme_dir
 
+def _write_theme_files(theme_dir: Path, name: str, comment: str, inherits: str) -> None:
+    """Tworzy katalogi scalable/<kontekst> i nadpisuje index.theme w podanym katalogu."""
     # Tworzenie podkatalogów
     for context in CONTEXTS:
         (theme_dir / "scalable" / context).mkdir(parents=True, exist_ok=True)
@@ -96,29 +97,6 @@ def create_new_theme_project(
     theme_file = theme_dir / "index.theme"
     with open(theme_file, "w", encoding="utf-8") as f:
         config.write(f, space_around_delimiters=False)
-
-    return theme_dir
-
-def delete_theme_project(
-    name: str,
-    base_dir: str | Path = DEFAULT_ICONS_DIR,
-    force: bool = False,
-) -> Path:
-    _, theme_dir = _resolve_theme_dir(name, base_dir)
-
-    if not theme_dir.exists():
-        raise ProjectNotFoundError(f"Projekt nie istnieje: {theme_dir}")
-
-    if not theme_dir.is_dir():
-        raise ProjectNotFoundError(f"Ścieżka nie jest katalogiem: {theme_dir}")
-
-    index_theme = theme_dir / "index.theme"
-    if not force and not index_theme.exists():
-        raise InvalidThemeError(f"Projekt {theme_dir} nie zawiera pliku 'index.theme'")
-
-    shutil.rmtree(theme_dir)
-
-    return theme_dir
 
 def load_theme_project(theme_dir: str | Path) -> ThemeProject:
     """Wczytuje istniejący motyw ikon z dysku wraz z listą plików SVG.
@@ -201,27 +179,43 @@ def save_theme_project(
     Returns:
         Krotka (ścieżka_katalogu_motywu, liczba_zapisanych_ikon).
     """
-    project_dir = create_new_theme_project(
-        name=project.name,
-        output_dir=project.path.parent,
-        comment=project.comment,
-        inherits=project.inherits,
-    )
+    # Istniejący katalog (wczytany motyw) ma pierwszeństwo: jego nazwa nie musi pasować do Name=
+    if project.path.is_dir():
+        project_dir = project.path.resolve()
+    else:
+        _, project_dir = _resolve_theme_dir(project.name, project.path.parent)
 
     expected_files: set[Path] = set()
     saved_count = 0
 
-    for icon in project.icons:
-        if not icon.context or not icon.icon_name:
-            continue
-        dest_path = add_icon_to_theme(
-            project_dir=project_dir,
-            context=icon.context,
-            source_svg=icon.filepath,
-            icon_name=icon.icon_name,
-        )
-        expected_files.add(dest_path.resolve())
-        saved_count += 1
+    with tempfile.TemporaryDirectory() as staging:
+        # Najpierw walidacja wszystkich źródeł: błąd w jednym pliku nie może zostawić motywu w połowie zapisu.
+        # Pliki z wnętrza motywu kopiujemy na bok, bo inna ikona może je nadpisać przed odczytem
+        # (np. zamiana nazw a <-> b)
+        to_copy: list[tuple[LoadedIcon, Path]] = []
+        for index, icon in enumerate(project.icons):
+            if not icon.context or not icon.icon_name:
+                continue
+            if icon.context not in CONTEXTS:
+                raise InvalidContextError(f"Nieznany kontekst '{icon.context}' dla ikony {icon.icon_name}")
+            source = validate_svg(icon.filepath)
+            if source.is_relative_to(project_dir):
+                staged = Path(staging) / f"{index}.svg"
+                shutil.copy2(source, staged)
+                source = staged
+            to_copy.append((icon, source))
+
+        _write_theme_files(project_dir, project.name, project.comment, project.inherits)
+
+        for icon, source in to_copy:
+            dest_path = add_icon_to_theme(
+                project_dir=project_dir,
+                context=icon.context,
+                source_svg=source,
+                icon_name=icon.icon_name,
+            )
+            expected_files.add(dest_path.resolve())
+            saved_count += 1
 
     if clean_orphans:
         scalable_dir = project_dir / "scalable"

@@ -15,18 +15,7 @@ DEFAULT_CONFIG_DIR: Path = Path("~/.config/gipc").expanduser()
 SETTINGS_FILE: Path = DEFAULT_CONFIG_DIR / "settings.json"
 
 
-def _resolve_locales_dir() -> Path:
-    candidates = [
-        Path(__file__).resolve().parent / "locales",
-        Path(__file__).resolve().parent.parent / "locales",
-    ]
-    for candidate in candidates:
-        if candidate.is_dir():
-            return candidate
-    return candidates[0]
-
-
-LOCALES_DIR: Path = _resolve_locales_dir()
+LOCALES_DIR: Path = Path(__file__).resolve().parent / "locales"
 
 _DEFAULT_CONTEXT: dict[str, object] = {
     "APP_NAME_SHORT": APP_NAME_SHORT,
@@ -38,15 +27,6 @@ _DEFAULT_CONTEXT: dict[str, object] = {
 def _load_locale_file(lang: str) -> dict[str, str]:
     """Wczytuje słownik tłumaczeń z katalogu locales."""
     locale_path = LOCALES_DIR / f"{lang}.json"
-    if not locale_path.is_file():
-        # Re-check candidate directory if LOCALES_DIR was resolved before directory creation
-        fallback = _resolve_locales_dir() / f"{lang}.json"
-        if fallback.is_file():
-            locale_path = fallback
-        else:
-            logger.error(f"Nie znaleziono pliku tłumaczeń: {locale_path}")
-            return {}
-
     try:
         return json.loads(locale_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as err:
@@ -63,14 +43,6 @@ def _load_locale_file(lang: str) -> dict[str, str]:
 _TRANSLATIONS: dict[str, dict[str, str]] = {
     lang: _load_locale_file(lang) for lang in SUPPORTED_LANGUAGES
 }
-
-
-def reload_translations() -> None:
-    """Przeładowuje słowniki tłumaczeń ze wszystkich plików językowych."""
-    global LOCALES_DIR, _TRANSLATIONS
-    LOCALES_DIR = _resolve_locales_dir()
-    _TRANSLATIONS.clear()
-    _TRANSLATIONS.update({lang: _load_locale_file(lang) for lang in SUPPORTED_LANGUAGES})
 
 
 def detect_system_language() -> str:
@@ -149,9 +121,6 @@ def set_language(lang: str, persist: bool = True) -> str:
 
 def t(key: str, **kwargs: object) -> str:
     """Zwraca przetłumaczony tekst z automatycznym podstawieniem stałych aplikacji."""
-    if not _TRANSLATIONS.get("pl") and not _TRANSLATIONS.get("en"):
-        reload_translations()
-
     lang_dict = _TRANSLATIONS.get(_current_language, {})
     template = lang_dict.get(key) or _TRANSLATIONS.get("en", {}).get(key) or key
     context = {**_DEFAULT_CONTEXT, **kwargs}

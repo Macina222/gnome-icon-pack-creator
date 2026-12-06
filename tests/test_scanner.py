@@ -1,8 +1,16 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from src.core.scanner import scan_installed_apps, scan_system_icons, scan_available_themes
+from src.config import CONTEXTS
+from src.core.scanner import (
+    build_suggestions,
+    scan_available_themes,
+    scan_installed_apps,
+    scan_system_icons,
+)
 
 
 class TestScanner(unittest.TestCase):
@@ -49,6 +57,31 @@ class TestScanner(unittest.TestCase):
         self.assertIn("org.gnome.Calculator", result)
         self.assertNotIn("/opt/app/icon.png", result)
         self.assertEqual(len(result), 1)
+
+    @patch("src.core.scanner.scan_system_icons")
+    @patch("src.core.scanner.scan_installed_apps")
+    def test_build_suggestions_sorts_and_takes_apps_from_desktop_files(self, mock_apps, mock_system):
+        mock_apps.return_value = {"org.gnome.Terminal", "firefox"}
+        mock_system.return_value = {"apps": {"ignored"}, "places": {"folder-videos", "folder"}}
+
+        result = build_suggestions("Papirus")
+
+        mock_system.assert_called_once_with("Papirus")
+        self.assertEqual(set(result), set(CONTEXTS))
+        self.assertEqual(result["apps"], ["firefox", "org.gnome.Terminal"])
+        self.assertEqual(result["places"], ["folder", "folder-videos"])
+        self.assertEqual(result["status"], [])
+
+    def test_scan_installed_apps_uses_xdg_dirs(self):
+        # Domyślne katalogi pochodzą z XDG_DATA_HOME i XDG_DATA_DIRS (np. eksport Flatpak)
+        home, flatpak = self.base_path / "home", self.base_path / "flatpak"
+        for root, icon in ((home, "user.app"), (flatpak, "org.example.Flatpak")):
+            (root / "applications").mkdir(parents=True)
+            (root / "applications" / "x.desktop").write_text(f"[Desktop Entry]\nIcon={icon}\n", encoding="utf-8")
+
+        env = {"XDG_DATA_HOME": str(home), "XDG_DATA_DIRS": str(flatpak)}
+        with patch.dict(os.environ, env):
+            self.assertEqual(scan_installed_apps(), {"user.app", "org.example.Flatpak"})
 
     def test_scan_system_icons_mocked(self):
         theme_dir = self.base_path / "CustomTheme"

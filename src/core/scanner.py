@@ -1,5 +1,6 @@
 import logging
 import configparser
+import os
 from pathlib import Path
 from src.config import CONTEXTS, SYSTEM_ICONS_DIR
 
@@ -8,9 +9,13 @@ logger = logging.getLogger(__name__)
 def scan_installed_apps(desktop_dirs: list[Path] | None = None) -> set[str]:
     logger.debug("scan_installed_apps_start")
     if desktop_dirs is None:
+        # Katalogi XDG obejmują też aplikacje Flatpak (np. /var/lib/flatpak/exports/share)
+        data_home = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+        data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
         desktop_dirs = [
-            Path("/usr/share/applications/"),
-            Path("~/.local/share/applications/").expanduser(),
+            Path(d).expanduser() / "applications"
+            for d in [data_home, *data_dirs.split(":")]
+            if d
         ]
 
     icon_names = set()
@@ -100,6 +105,12 @@ def scan_available_themes(icons_dirs: list[Path] | None = None) -> list[str]:
     logger.debug(f"scan_available_themes_done: found={len(sorted_themes)}")
     return sorted_themes
 
-if __name__ == "__main__":
-    print(scan_installed_apps())
-    print(scan_system_icons())
+def build_suggestions(fallback_theme: str = "Adwaita") -> dict[str, list[str]]:
+    """Zwraca posortowane podpowiedzi nazw ikon dla każdego kontekstu.
+
+    Kontekst 'apps' pochodzi z plików .desktop, pozostałe z motywu bazowego.
+    """
+    theme_icons = scan_system_icons(fallback_theme)
+    suggestions = {ctx: sorted(theme_icons.get(ctx, ())) for ctx in CONTEXTS}
+    suggestions["apps"] = sorted(scan_installed_apps())
+    return suggestions

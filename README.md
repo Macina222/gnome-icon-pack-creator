@@ -73,9 +73,8 @@ gnome-icon-pack-creator/
 │   ├── i18n.py                # Moduł internacjonalizacji, wykrywanie i zapisywanie języka
 │   ├── locales/               # Pliki tłumaczeń JSON (pl.json, en.json)
 │   ├── core/
-│   │   ├── icon_database.py   # Agregacja i sortowanie podpowiedzi nazw ikon
-│   │   ├── project.py         # Tworzenie, wczytywanie, zapis i usuwanie projektów (index.theme)
-│   │   ├── scanner.py         # Skaner plików .desktop oraz systemowych motywów ikon
+│   │   ├── project.py         # Tworzenie, wczytywanie i zapis projektów (index.theme)
+│   │   ├── scanner.py         # Skaner .desktop i motywów ikon, podpowiedzi nazw ikon
 │   │   └── svg_handler.py     # Walidacja XML/SVG oraz zarządzanie plikami w scalable/
 │   └── ui/
 │       ├── icon_browser_dialog.py # Modalna przeglądarka i selektor ikon (FlowBox, filtry, sortowanie)

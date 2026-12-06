@@ -14,11 +14,6 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (".svg",)
 DEFAULT_COMMENT: str = f"User made Icon Theme, generated using {APP_NAME_SHORT} by {APP_AUTHOR}"
 DEFAULT_INHERITS: str = "hicolor,Adwaita"
 
-# Wymiary skalowalnych ikon wektorowych
-DEFAULT_ICON_SIZE: int = 48
-MIN_ICON_SIZE: int = 8
-MAX_ICON_SIZE: int = 512
-
 # Słownik kontekstów specyfikacji ikon
 # Klucz: nazwa katalogu roboczego
 # Wartość: pole Context w pliku index.theme

@@ -7,7 +7,6 @@ from src.core.svg_handler import (
     InvalidContextError,
     InvalidSVGError,
     add_icon_to_theme,
-    remove_icon_from_theme,
     validate_svg,
 )
 
@@ -34,7 +33,7 @@ class TestSvgHandler(unittest.TestCase):
         self.assertEqual(result, self.valid_svg.resolve())
 
     def test_validate_svg_nonexistent(self):
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaisesRegex(FileNotFoundError, "does_not_exist.svg"):
             validate_svg(self.base_path / "does_not_exist.svg")
 
     def test_validate_svg_unsupported_extension(self):
@@ -86,24 +85,6 @@ class TestSvgHandler(unittest.TestCase):
                 source_svg=self.valid_svg,
                 icon_name="app",
             )
-
-    def test_remove_icon_from_theme(self):
-        project_dir = self.base_path / "test-theme"
-        dest = add_icon_to_theme(
-            project_dir=project_dir,
-            context="places",
-            source_svg=self.valid_svg,
-            icon_name="folder-custom",
-        )
-        self.assertTrue(dest.exists())
-
-        # Usunięcie ikony
-        removed = remove_icon_from_theme(project_dir, "places", "folder-custom")
-        self.assertTrue(removed)
-        self.assertFalse(dest.exists())
-
-        # Ponowna próba usunięcia zwraca False
-        self.assertFalse(remove_icon_from_theme(project_dir, "places", "folder-custom"))
 
 
 if __name__ == "__main__":
