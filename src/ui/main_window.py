@@ -52,10 +52,13 @@ class IconRow(Gtk.ListBoxRow):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.filepath = str(filepath)
-        self.filename = Path(filepath).name
+        # Klucz grupowania aliasów: symlink wczytany z motywu rozwiązuje się do oryginalnego pliku
+        self.source_key: Path = Path(filepath).resolve()
+        self.filename = self.source_key.name
         self.suggestions_map = suggestions_map
         self._pending_initial_name = initial_name
         self.order_index: int = 0
+        self.shared_count: int = 1
 
         row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         row_box.set_margin_top(8)
@@ -115,7 +118,19 @@ class IconRow(Gtk.ListBoxRow):
         self.filename_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
         row_box.append(self.filename_label)
 
-        # 7. Przycisk usuwania wiersza
+        # 7. Znaczek: plik SVG współdzielony z innymi mapowaniami (aliasy)
+        self.alias_badge = Gtk.Image.new_from_icon_name("insert-link-symbolic")
+        self.alias_badge.add_css_class("dim-label")
+        self.alias_badge.set_visible(False)
+        row_box.append(self.alias_badge)
+
+        # 8. Przycisk dodania aliasu (kolejnej nazwy systemowej dla tego samego pliku)
+        self.btn_alias = Gtk.Button(icon_name="edit-copy-symbolic")
+        self.btn_alias.add_css_class("flat")
+        self.btn_alias.set_valign(Gtk.Align.CENTER)
+        row_box.append(self.btn_alias)
+
+        # 9. Przycisk usuwania wiersza
         self.btn_remove = Gtk.Button(icon_name="user-trash-symbolic")
         self.btn_remove.add_css_class("destructive-action")
         self.btn_remove.add_css_class("flat")
@@ -149,6 +164,14 @@ class IconRow(Gtk.ListBoxRow):
         self.filename_label.set_tooltip_text(t("row.filename.tooltip", filepath=self.filepath))
         self.btn_remove.set_tooltip_text(t("row.remove.tooltip"))
         self.btn_browse.set_tooltip_text(t("row.browse.tooltip"))
+        self.btn_alias.set_tooltip_text(t("row.alias.tooltip"))
+        self.alias_badge.set_tooltip_text(t("row.alias_badge.tooltip", count=self.shared_count))
+
+    def set_shared_count(self, count: int) -> None:
+        """Ustawia liczbę mapowań korzystających z tego samego pliku SVG i odświeża znaczek."""
+        self.shared_count = count
+        self.alias_badge.set_visible(count > 1)
+        self.alias_badge.set_tooltip_text(t("row.alias_badge.tooltip", count=count))
 
     @classmethod
     def from_loaded_icon(
@@ -379,6 +402,7 @@ class MainWindow(Gtk.ApplicationWindow):
         """Zamyka okno oczekiwania w razie awarii skanera, aby nie zablokować aplikacji."""
         self._close_scanning_dialog()
         logger.error(f"Nie udało się zbudować bazy ikon: {error}")
+        self._show_alert(t("alert.scan_error.title"), t("alert.scan_error.detail", err=error))
         return GLib.SOURCE_REMOVE
 
     def _setup_header_bar(self) -> None:
@@ -736,11 +760,59 @@ class MainWindow(Gtk.ApplicationWindow):
 
         # Odtworzenie listy IconRow dla ikon z projektu
         for icon in project.icons:
-            row = IconRow.from_loaded_icon(icon, self.suggestions_map)
+            self._append_row(IconRow.from_loaded_icon(icon, self.suggestions_map))
+        self._refresh_alias_badges()
+
+    def _append_row(self, row: IconRow, after: IconRow | None = None) -> None:
+        """Dodaje wiersz do listy; z `after` wstawia go bezpośrednio pod wskazanym wierszem."""
+        if after is None:
             row.order_index = self._next_icon_order_index
-            self._next_icon_order_index += 1
-            row.btn_remove.connect("clicked", lambda btn, r=row: self.icons_listbox.remove(r))
-            self.icons_listbox.append(row)
+        else:
+            # Przesunięcie kolejnych wierszy, aby nowy trafił tuż pod `after` przy sortowaniu domyślnym
+            child = self.icons_listbox.get_first_child()
+            while child is not None:
+                if isinstance(child, IconRow) and child.order_index > after.order_index:
+                    child.order_index += 1
+                child = child.get_next_sibling()
+            row.order_index = after.order_index + 1
+        self._next_icon_order_index += 1
+
+        row.btn_remove.connect("clicked", lambda btn, r=row: self._remove_row(r))
+        row.btn_alias.connect("clicked", lambda btn, r=row: self._on_add_alias_clicked(r))
+        self.icons_listbox.append(row)
+        if after is not None:
+            self.icons_listbox.invalidate_sort()
+
+    def _remove_row(self, row: IconRow) -> None:
+        self.icons_listbox.remove(row)
+        self._refresh_alias_badges()
+
+    def _on_add_alias_clicked(self, source_row: IconRow) -> None:
+        """Tworzy wiersz z tym samym plikiem SVG i od razu otwiera przeglądarkę, by wybrać nazwę aliasu."""
+        logger.debug(f"add_alias_clicked: source={source_row.filepath}")
+        alias_row = IconRow(
+            filepath=source_row.filepath,
+            suggestions_map=self.suggestions_map,
+            initial_context=source_row.get_selected_context(),
+        )
+        self._append_row(alias_row, after=source_row)
+        self._refresh_alias_badges()
+        alias_row._on_browse_clicked(alias_row.btn_browse)
+
+    def _refresh_alias_badges(self) -> None:
+        """Oznacza wiersze, których plik SVG jest współdzielony (zostaną zapisane jako symlinki)."""
+        rows: list[IconRow] = []
+        child = self.icons_listbox.get_first_child()
+        while child is not None:
+            if isinstance(child, IconRow):
+                rows.append(child)
+            child = child.get_next_sibling()
+
+        counts: dict[Path, int] = {}
+        for row in rows:
+            counts[row.source_key] = counts.get(row.source_key, 0) + 1
+        for row in rows:
+            row.set_shared_count(counts[row.source_key])
 
 
     def on_about_clicked(self, button: Gtk.Button) -> None:
@@ -910,14 +982,8 @@ class MainWindow(Gtk.ApplicationWindow):
             logger.debug(f"invalid_file_skipped: {e}")
             return
 
-        new_row = IconRow(
-            filepath=str(valid_path),
-            suggestions_map=self.suggestions_map,
-        )
-        new_row.order_index = self._next_icon_order_index
-        self._next_icon_order_index += 1
-        new_row.btn_remove.connect("clicked", lambda btn: self.icons_listbox.remove(new_row))
-        self.icons_listbox.append(new_row)
+        self._append_row(IconRow(filepath=str(valid_path), suggestions_map=self.suggestions_map))
+        self._refresh_alias_badges()
 
     def _populate_inherits_dropdown(self, themes: list[str]) -> None:
         self._updating_inherits_ui = True

@@ -11,7 +11,13 @@ from src.config import (
     DEFAULT_ICONS_DIR,
     DEFAULT_INHERITS,
 )
-from src.core.svg_handler import InvalidContextError, add_icon_to_theme, validate_svg
+from src.core.svg_handler import (
+    InvalidContextError,
+    add_alias_to_theme,
+    add_icon_to_theme,
+    icon_dest_path,
+    validate_svg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,25 +72,38 @@ def create_new_theme_project(
     return theme_dir
 
 def _write_theme_files(theme_dir: Path, name: str, comment: str, inherits: str) -> None:
-    """Tworzy katalogi scalable/<kontekst> i nadpisuje index.theme w podanym katalogu."""
+    """Tworzy katalogi scalable/<kontekst> i zapisuje index.theme w podanym katalogu.
+
+    Istniejący index.theme jest aktualizowany, a nie zastępowany: obce katalogi (np. 48x48/apps,
+    scalable/emotes), ich sekcje i dodatkowe klucze zostają nietknięte.
+    """
     # Tworzenie podkatalogów
     for context in CONTEXTS:
         (theme_dir / "scalable" / context).mkdir(parents=True, exist_ok=True)
 
-    # Tworzenie pliku konfiguracyjnego
-    config = configparser.ConfigParser()
-    config.optionxform = str
+    theme_file = theme_dir / "index.theme"
+    config = _new_config()
+    try:
+        config.read(theme_file, encoding="utf-8")
+    except configparser.Error as err:
+        logger.warning(f"_write_theme_files: unreadable {theme_file}, writing a fresh one: {err}")
+        config = _new_config()
+    if "Icon Theme" not in config:
+        config = _new_config()  # sekcja [Icon Theme] musi być pierwsza w pliku
+        config["Icon Theme"] = {}
 
-    directories = [f"scalable/{context}" for context in CONTEXTS]
-    config["Icon Theme"] = {
-        "Name": name.strip(),
-        "Comment": comment,
-        "Inherits": inherits,
-        "Directories": ",".join(directories),
-    }
+    theme_section = config["Icon Theme"]
+    existing_dirs = [d.strip() for d in theme_section.get("Directories", "").split(",") if d.strip()]
+    our_dirs = [f"scalable/{context}" for context in CONTEXTS]
+    theme_section["Name"] = name.strip()
+    theme_section["Comment"] = comment
+    theme_section["Inherits"] = inherits
+    theme_section["Directories"] = ",".join(dict.fromkeys(existing_dirs + our_dirs))
 
     for ctx, context_name in CONTEXTS.items():
         section_name = f"scalable/{ctx}"
+        if section_name in config:
+            continue  # nie nadpisujemy ustawień rozmiaru z istniejącego motywu
         config[section_name] = {
             "Context": context_name,
             "Size": "48",
@@ -93,10 +112,15 @@ def _write_theme_files(theme_dir: Path, name: str, comment: str, inherits: str) 
             "Type": "Scalable",
         }
 
-    # Zapis pliku konfiguracyjnego
-    theme_file = theme_dir / "index.theme"
     with open(theme_file, "w", encoding="utf-8") as f:
         config.write(f, space_around_delimiters=False)
+
+
+def _new_config() -> configparser.ConfigParser:
+    """ConfigParser dla index.theme: bez interpolacji (znak % w opisie) i z zachowaniem wielkości liter."""
+    config = configparser.ConfigParser(interpolation=None)
+    config.optionxform = str
+    return config
 
 def load_theme_project(theme_dir: str | Path) -> ThemeProject:
     """Wczytuje istniejący motyw ikon z dysku wraz z listą plików SVG.
@@ -123,8 +147,7 @@ def load_theme_project(theme_dir: str | Path) -> ThemeProject:
         raise InvalidThemeError(f"Projekt {theme_dir} nie posiada pliku index.theme")
 
     # Parsowanie pliku index.theme
-    config = configparser.ConfigParser()
-    config.optionxform = str
+    config = _new_config()
 
     try:
         config.read(index_file, encoding="utf-8")
@@ -148,6 +171,11 @@ def load_theme_project(theme_dir: str | Path) -> ThemeProject:
             continue
 
         for svg in sorted(context_dir.glob("*.svg")):
+            # Alias (symlink) wczytujemy jak zwykłą ikonę: rozwiązuje się do tego samego pliku co oryginał,
+            # więc przy zapisie wróci do tej samej grupy. Zerwane dowiązania pomijamy.
+            if not svg.exists():
+                logger.warning(f"load_theme_project: skipping broken symlink {svg}")
+                continue
             loaded_icons.append(
                 LoadedIcon(
                     context=context,
@@ -171,6 +199,9 @@ def save_theme_project(
 ) -> tuple[Path, int]:
     """Buduje lub aktualizuje motyw ikon na dysku na podstawie obiektu ThemeProject.
 
+    Mapowania wskazujące na ten sam plik źródłowy tworzą grupę: pierwsze z nich (w kolejności listy)
+    zapisywane jest jako zwykły plik, pozostałe jako względne dowiązania symboliczne (aliasy).
+
     Args:
         project: Obiekt projektu z metadanymi oraz listą mapowań LoadedIcon.
         clean_orphans: Jeśli True, usuwa z katalogu scalable/ pliki .svg nieobecne w projekcie.
@@ -192,36 +223,54 @@ def save_theme_project(
         # Najpierw walidacja wszystkich źródeł: błąd w jednym pliku nie może zostawić motywu w połowie zapisu.
         # Pliki z wnętrza motywu kopiujemy na bok, bo inna ikona może je nadpisać przed odczytem
         # (np. zamiana nazw a <-> b)
-        to_copy: list[tuple[LoadedIcon, Path]] = []
-        for index, icon in enumerate(project.icons):
+        # Grupowanie po rozwiązanej ścieżce źródła: alias wczytany z motywu rozwiązuje się do oryginału.
+        groups: dict[Path, list[LoadedIcon]] = {}
+        for icon in project.icons:
             if not icon.context or not icon.icon_name:
                 continue
             if icon.context not in CONTEXTS:
                 raise InvalidContextError(f"Nieznany kontekst '{icon.context}' dla ikony {icon.icon_name}")
-            source = validate_svg(icon.filepath)
+            icon_dest_path(project_dir, icon.context, icon.icon_name)  # walidacja nazwy przed zapisem
+            groups.setdefault(validate_svg(icon.filepath), []).append(icon)
+
+        to_write: list[tuple[Path, list[LoadedIcon]]] = []
+        for index, (source, icons) in enumerate(groups.items()):
             if source.is_relative_to(project_dir):
                 staged = Path(staging) / f"{index}.svg"
                 shutil.copy2(source, staged)
                 source = staged
-            to_copy.append((icon, source))
+            to_write.append((source, icons))
 
         _write_theme_files(project_dir, project.name, project.comment, project.inherits)
 
-        for icon, source in to_copy:
-            dest_path = add_icon_to_theme(
+        for source, (primary, *aliases) in to_write:
+            primary_path = add_icon_to_theme(
                 project_dir=project_dir,
-                context=icon.context,
+                context=primary.context,
                 source_svg=source,
-                icon_name=icon.icon_name,
+                icon_name=primary.icon_name,
             )
-            expected_files.add(dest_path.resolve())
+            expected_files.add(primary_path)
             saved_count += 1
+
+            for alias in aliases:
+                alias_path = add_alias_to_theme(
+                    project_dir=project_dir,
+                    context=alias.context,
+                    icon_name=alias.icon_name,
+                    target=primary_path,
+                )
+                expected_files.add(alias_path)
+                saved_count += 1
 
     if clean_orphans:
         scalable_dir = project_dir / "scalable"
         if scalable_dir.is_dir():
-            for existing_svg in scalable_dir.glob("*/*.svg"):
-                if existing_svg.resolve() not in expected_files:
+            # Tylko konteksty obsługiwane przez aplikację: pliki w innych katalogach nie były wczytane,
+            # więc ich brak w projekcie nie oznacza, że użytkownik je usunął.
+            for existing_svg in (p for ctx in CONTEXTS for p in (scalable_dir / ctx).glob("*.svg")):
+                # Bez resolve(): alias musi być porównany jako symlink, nie jako plik, na który wskazuje
+                if existing_svg not in expected_files:
                     logger.debug(f"save_theme_project: removing orphan svg={existing_svg}")
                     existing_svg.unlink()
 

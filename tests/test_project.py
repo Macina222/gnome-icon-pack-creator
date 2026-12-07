@@ -159,6 +159,133 @@ class TestProject(unittest.TestCase):
         self.assertTrue((theme_path / "scalable" / "apps" / "a.svg").is_file())
         self.assertFalse((theme_path / "scalable" / "places" / "b.svg").exists())
 
+    def _save_with_aliases(self) -> Path:
+        """Motyw z jednym plikiem użytym trzykrotnie (w tym w innym kontekście) i jedną zwykłą ikoną."""
+        shared = self._write_svg(self.base_dir / "shared.svg", "SHARED")
+        theme_path = self.base_dir / "Aliases"
+        project = ThemeProject(
+            path=theme_path, name="Aliases", comment="", inherits=DEFAULT_INHERITS,
+            icons=[
+                LoadedIcon("apps", "org.gnome.Nautilus", shared),
+                LoadedIcon("apps", "system-file-manager", shared),
+                LoadedIcon("places", "folder", shared),
+                LoadedIcon("apps", "other", self._write_svg(self.base_dir / "other.svg", "OTHER")),
+            ],
+        )
+        _, count = save_theme_project(project, update_cache=False)
+        self.assertEqual(count, 4)
+        return theme_path
+
+    def test_save_shared_source_creates_relative_symlinks(self):
+        theme_path = self._save_with_aliases()
+        apps_dir = theme_path / "scalable" / "apps"
+        primary = apps_dir / "org.gnome.Nautilus.svg"
+
+        self.assertTrue(primary.is_file())
+        self.assertFalse(primary.is_symlink())
+        self.assertFalse((apps_dir / "other.svg").is_symlink())
+
+        same_ctx = apps_dir / "system-file-manager.svg"
+        cross_ctx = theme_path / "scalable" / "places" / "folder.svg"
+        self.assertTrue(same_ctx.is_symlink())
+        self.assertEqual(str(same_ctx.readlink()), "org.gnome.Nautilus.svg")
+        self.assertTrue(cross_ctx.is_symlink())
+        self.assertEqual(str(cross_ctx.readlink()), "../apps/org.gnome.Nautilus.svg")
+        self.assertIn("<!--SHARED-->", cross_ctx.read_text(encoding="utf-8"))
+
+    def test_resave_loaded_aliases_keeps_structure(self):
+        theme_path = self._save_with_aliases()
+        reloaded = load_theme_project(theme_path)
+        self.assertEqual(len(reloaded.icons), 4)
+
+        _, count = save_theme_project(reloaded, update_cache=False)
+        self.assertEqual(count, 4)
+
+        apps_dir = theme_path / "scalable" / "apps"
+        links = sorted(p.name for p in theme_path.glob("scalable/*/*.svg") if p.is_symlink())
+        self.assertEqual(len(links), 2)
+        real = [p for p in theme_path.glob("scalable/*/*.svg") if not p.is_symlink()]
+        self.assertEqual(len(real), 2)
+        self.assertIn("<!--SHARED-->", (apps_dir / "system-file-manager.svg").read_text(encoding="utf-8"))
+
+    def test_removing_primary_promotes_alias_to_regular_file(self):
+        theme_path = self._save_with_aliases()
+        reloaded = load_theme_project(theme_path)
+        reloaded.icons = [i for i in reloaded.icons if i.icon_name != "org.gnome.Nautilus"]
+        save_theme_project(reloaded, update_cache=False)
+
+        self.assertFalse((theme_path / "scalable" / "apps" / "org.gnome.Nautilus.svg").exists())
+        folder = theme_path / "scalable" / "places" / "folder.svg"
+        manager = theme_path / "scalable" / "apps" / "system-file-manager.svg"
+        # Grupa zachowuje kolejność listy (konteksty wczytywane alfabetycznie): apps przed places
+        self.assertFalse(manager.is_symlink())
+        self.assertTrue(folder.is_symlink())
+        self.assertIn("<!--SHARED-->", folder.read_text(encoding="utf-8"))
+
+    def test_replacing_alias_with_own_file_does_not_touch_primary(self):
+        theme_path = self._save_with_aliases()
+        reloaded = load_theme_project(theme_path)
+        for icon in reloaded.icons:
+            if icon.icon_name == "folder":
+                icon.filepath = self._write_svg(self.base_dir / "folder.svg", "FOLDER")
+        save_theme_project(reloaded, update_cache=False)
+
+        folder = theme_path / "scalable" / "places" / "folder.svg"
+        primary = theme_path / "scalable" / "apps" / "org.gnome.Nautilus.svg"
+        self.assertFalse(folder.is_symlink())
+        self.assertIn("<!--FOLDER-->", folder.read_text(encoding="utf-8"))
+        self.assertIn("<!--SHARED-->", primary.read_text(encoding="utf-8"))
+
+    def test_load_skips_broken_symlinks(self):
+        theme_path = create_new_theme_project("Broken", self.base_dir)
+        (theme_path / "scalable" / "apps" / "dangling.svg").symlink_to("missing.svg")
+        self.assertEqual(load_theme_project(theme_path).icons, [])
+
+    def test_save_rejects_icon_name_with_path_separator(self):
+        project = ThemeProject(
+            path=self.base_dir / "Bad", name="Bad", comment="", inherits=DEFAULT_INHERITS,
+            icons=[LoadedIcon("apps", "../escape", self._write_svg(self.base_dir / "a.svg", "A"))],
+        )
+        with self.assertRaises(ValueError):
+            save_theme_project(project, update_cache=False)
+        self.assertFalse((self.base_dir / "Bad").exists())
+
+    def test_save_keeps_foreign_dirs_and_index_entries(self):
+        theme_path = self.base_dir / "Foreign"
+        icon = self._write_svg(self.base_dir / "a.svg", "A")
+        save_theme_project(
+            ThemeProject(theme_path, "Foreign", "", DEFAULT_INHERITS, [LoadedIcon("apps", "a", icon)]),
+            update_cache=False,
+        )
+        # Motyw z katalogami, których aplikacja nie obsługuje (jak pobrany z internetu)
+        (theme_path / "scalable" / "emotes").mkdir()
+        emote = self._write_svg(theme_path / "scalable" / "emotes" / "smile.svg", "SMILE")
+        (theme_path / "48x48" / "apps").mkdir(parents=True)
+        index = theme_path / "index.theme"
+        index.write_text(
+            index.read_text(encoding="utf-8").replace("Directories=", "Directories=48x48/apps,scalable/emotes,")
+            + "Example=folder\n\n[48x48/apps]\nSize=48\nContext=Applications\nType=Fixed\n",
+            encoding="utf-8",
+        )
+
+        save_theme_project(load_theme_project(theme_path), update_cache=False)
+
+        self.assertTrue(emote.is_file())
+        content = index.read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("[Icon Theme]"))
+        self.assertIn("Directories=48x48/apps,scalable/emotes,scalable/actions", content)
+        self.assertIn("[48x48/apps]", content)
+        self.assertIn("Example=folder", content)
+
+    def test_percent_sign_in_comment_saves_and_loads(self):
+        theme_path = self.base_dir / "Percent"
+        project = ThemeProject(
+            theme_path, "Percent", "100% custom", DEFAULT_INHERITS,
+            [LoadedIcon("apps", "a", self._write_svg(self.base_dir / "a.svg", "A"))],
+        )
+        save_theme_project(project, update_cache=False)
+        self.assertEqual(load_theme_project(theme_path).comment, "100% custom")
+
     def test_save_loaded_theme_writes_to_its_own_dir(self):
         # Katalog "my-icons" z Name=My Icons nie może trafić do nowego katalogu "My-Icons"
         theme_path = self.base_dir / "my-icons"

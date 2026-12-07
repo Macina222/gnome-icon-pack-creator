@@ -18,6 +18,7 @@ Podgląd głównego okna GIPC (v0.1.0):
 
 - **Wizualne mapowanie `Ikona systemowa → Nowa ikona`:** podgląd na żywo zastępowanej ikony systemowej obok nowego pliku `.svg`.
 - **Automatyczne indeksowanie w tle:** skanowanie plików `.desktop` (`/usr/share/applications`, `~/.local/share/applications`) oraz ikon bazowych (`Adwaita`) z podziałem na konteksty Freedesktop (`apps`, `places`, `status`, `devices`, `actions`, `mimetypes`, `categories`, `emblems`, `ui`).
+- **Aliasy (dowiązania symboliczne):** jeden plik `.svg` może zastąpić wiele nazw systemowych (także w różnych kontekstach). Plik zapisywany jest raz, a pozostałe nazwy jako względne symlinki — przycisk „Dodaj alias” przy każdym wierszu.
 - **Edycja istniejących motywów:** wczytywanie gotowych katalogów z `~/.local/share/icons/`, aktualizacja metadanych oraz automatyczne usuwanie osieroconych plików `.svg`.
 - **Walidacja i kompilacja:** sprawdzanie poprawności składni XML/SVG przed dodaniem, wykrywanie duplikatów mapowań, generowanie `index.theme` oraz odświeżanie cache poleceniem `gtk-update-icon-cache`.
 - **Wielojęzyczność (PL / EN):** automatyczne wykrywanie języka systemu, możliwość przełączania języka interfejsu w locie w pasku nagłówka oraz trwałe zapamiętywanie wyboru.
@@ -94,7 +95,7 @@ python -m unittest discover -s tests -v
 - [x] Wybór motywu dziedziczonego (`Inherits`) z listy motywów zainstalowanych w `/usr/share/icons`.
 - [x] Przeglądarka wszystkich ikon dostępnych na urządzeniu (z możliwością sortowania, wyszukiwania i oznaczania jako ulubione)
 - [x] Usprawnienie sortowania dostępnych ikon systemowych do zastąpienia
-- [ ] Obsługa aliasów: tworzenie dowiązań symbolicznych (`symlink`) dla wielu nazw systemowych wskazujących na ten sam plik `.svg`.
+- [x] Obsługa aliasów: tworzenie dowiązań symbolicznych (`symlink`) dla wielu nazw systemowych wskazujących na ten sam plik `.svg`.
 - [ ] Automatyczna konwersja ikon na wariant symboliczny (`-symbolic.svg` z atrybutem `currentColor`) dla górnego paska GNOME Shell.
 - [ ] Pakietowanie dla AUR (Arch/CachyOS) oraz Flatpak.
 

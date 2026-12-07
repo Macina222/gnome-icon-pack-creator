@@ -35,7 +35,7 @@ def scan_installed_apps(desktop_dirs: list[Path] | None = None) -> set[str]:
                                 icon_names.add(icon_name)
                             break
 
-            except (PermissionError, UnicodeDecodeError) as e:
+            except (OSError, UnicodeDecodeError) as e:
                 logger.warning(f"scan_installed_apps_error: {file} -> {e}")
                 continue
 
@@ -84,7 +84,7 @@ def scan_available_themes(icons_dirs: list[Path] | None = None) -> list[str]:
             if not index_file.is_file():
                 continue
 
-            config = configparser.ConfigParser()
+            config = configparser.ConfigParser(interpolation=None)
             config.optionxform = str
             try:
                 config.read(index_file, encoding="utf-8")

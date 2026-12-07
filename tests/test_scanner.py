@@ -58,6 +58,15 @@ class TestScanner(unittest.TestCase):
         self.assertNotIn("/opt/app/icon.png", result)
         self.assertEqual(len(result), 1)
 
+    def test_scan_installed_apps_skips_broken_symlink(self):
+        app_dir = self.base_path / "applications"
+        app_dir.mkdir()
+        # Np. pozostałość po odinstalowanym Flatpaku
+        (app_dir / "gone.desktop").symlink_to(self.base_path / "missing.desktop")
+        (app_dir / "ok.desktop").write_text("[Desktop Entry]\nIcon=firefox\n", encoding="utf-8")
+
+        self.assertEqual(scan_installed_apps(desktop_dirs=[app_dir]), {"firefox"})
+
     @patch("src.core.scanner.scan_system_icons")
     @patch("src.core.scanner.scan_installed_apps")
     def test_build_suggestions_sorts_and_takes_apps_from_desktop_files(self, mock_apps, mock_system):
